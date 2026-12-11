@@ -1,0 +1,13 @@
+version: '3'
+
+tasks:
+  dev:
+    aliases: [d]
+    desc: Run Wake Bot locally (reads the environment and .env)
+    cmds:
+      - go run .
+
+  test:
+    desc: Run the Go tests
+    cmds:
+      - go test ./...

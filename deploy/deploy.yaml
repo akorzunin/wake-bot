@@ -1,0 +1,92 @@
+---
+- name: Deploy Wake Bot on the workstation
+  hosts: remote_workstation
+  become: false
+  vars:
+    wake_dir: /srv/deploy/wake-bot
+    wake_archive: "{{ lookup('ansible.builtin.env', 'WAKE_IMAGE_ARCHIVE') }}"
+    wake_tg_token: "{{ lookup('ansible.builtin.env', 'TG_TOKEN') | trim }}"
+    wake_allowed_users: "{{ lookup('ansible.builtin.env', 'ALLOWED_USERS') | trim }}"
+    wake_time_zone: "{{ lookup('ansible.builtin.env', 'TIME_ZONE') | trim | default('UTC', true) }}"
+
+  tasks:
+    - name: Require an image archive path
+      ansible.builtin.assert:
+        that: wake_archive | length > 0
+        fail_msg: Set WAKE_IMAGE_ARCHIVE to the path of a saved wake-bot:production image on the controller.
+
+    - name: Validate bot settings for the Compose environment file
+      ansible.builtin.assert:
+        that:
+          - 'wake_tg_token is match("^[0-9]+:[A-Za-z0-9_-]+$") and "\n" not in wake_tg_token'
+          - 'wake_allowed_users is match("^[0-9, ]+$") and "\n" not in wake_allowed_users'
+          - 'wake_time_zone is match("^[A-Za-z0-9_+/-]+$") and "\n" not in wake_time_zone'
+      no_log: true
+
+    # Run bootstrap once with the private admin inventory; CI never needs the sudo password.
+    - name: Create the private deployment directory
+      tags: [never, bootstrap]
+      become: true
+      ansible.builtin.file:
+        path: "{{ wake_dir }}"
+        state: directory
+        owner: "{{ ansible_facts['user_uid'] }}"
+        group: "{{ ansible_facts['user_gid'] }}"
+        mode: '0700'
+
+    - name: Create the persistent SQLite directory for the container user
+      tags: [never, bootstrap]
+      become: true
+      ansible.builtin.file:
+        path: "{{ wake_dir }}/data"
+        state: directory
+        owner: '65532'
+        group: '65532'
+        mode: '0700'
+
+    - name: Copy Compose configuration
+      ansible.builtin.copy:
+        src: compose.yaml
+        dest: "{{ wake_dir }}/compose.yaml"
+        mode: '0644'
+
+    - name: Install bot environment
+      ansible.builtin.copy:
+        content: |
+          TG_TOKEN={{ wake_tg_token }}
+          ALLOWED_USERS={{ wake_allowed_users }}
+          TIME_ZONE={{ wake_time_zone }}
+        dest: "{{ wake_dir }}/.env"
+        mode: '0600'
+      no_log: true
+
+    - name: Load the CI build and start Wake Bot
+      block:
+        - name: Create a temporary directory for the image
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: wake-bot-
+          register: wake_tmp
+
+        - name: Transfer the image archive
+          ansible.builtin.copy:
+            src: "{{ wake_archive }}"
+            dest: "{{ wake_tmp.path }}/image.tar"
+            mode: '0600'
+
+        - name: Load the image into Docker
+          ansible.builtin.command:
+            argv: [docker, image, load, --input, "{{ wake_tmp.path }}/image.tar"]
+
+        - name: Start Wake Bot through Docker Compose
+          ansible.builtin.command:
+            argv: [docker, compose, up, --detach, --wait, --wait-timeout, '60']
+            chdir: "{{ wake_dir }}"
+          register: wake_compose
+          changed_when: "'Created' in wake_compose.stderr or 'Started' in wake_compose.stderr"
+      always:
+        - name: Remove the transferred archive
+          ansible.builtin.file:
+            path: "{{ wake_tmp.path }}"
+            state: absent
+          when: wake_tmp.path is defined

@@ -1,0 +1,74 @@
+name: Test and deploy Wake Bot
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./... && go vet ./...
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: wake-bot-production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and save the production image
+        run: |
+          docker build --platform linux/amd64 --tag wake-bot:production .
+          docker image save --output "$RUNNER_TEMP/wake-bot-image.tar" wake-bot:production
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Ansible
+        run: python -m pip install 'ansible-core~=2.19.0'
+      - name: Set up SSH and inventory
+        env:
+          WORKSTATION_HOST: ${{ secrets.WORKSTATION_HOST }}
+          WORKSTATION_USER: ${{ secrets.WORKSTATION_USER }}
+          WORKSTATION_PORT: ${{ secrets.WORKSTATION_PORT }}
+          WORKSTATION_SSH_KEY: ${{ secrets.WORKSTATION_SSH_KEY }}
+          WORKSTATION_KNOWN_HOSTS: ${{ secrets.WORKSTATION_KNOWN_HOSTS }}
+        run: |
+          test -n "$WORKSTATION_SSH_KEY" && test -n "$WORKSTATION_KNOWN_HOSTS"
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$WORKSTATION_SSH_KEY" > "$RUNNER_TEMP/workstation_key"
+          printf '%s\n' "$WORKSTATION_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          env = os.environ
+          if not env['WORKSTATION_HOST'] or not env['WORKSTATION_USER']:
+              raise SystemExit('Set WORKSTATION_HOST and WORKSTATION_USER in the production environment')
+          temp = Path(env['RUNNER_TEMP'])
+          host = dict(ansible_host=env['WORKSTATION_HOST'], ansible_user=env['WORKSTATION_USER'],
+                      ansible_port=int(env['WORKSTATION_PORT'] or 22),
+                      ansible_ssh_private_key_file=str(temp / 'workstation_key'))
+          (temp / 'wake-inventory.yml').write_text(json.dumps({'all': {'hosts': {'remote_workstation': host}}}))
+          PY
+      - name: Deploy to remote_workstation
+        env:
+          ANSIBLE_HOST_KEY_CHECKING: 'True'
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          ALLOWED_USERS: ${{ secrets.ALLOWED_USERS }}
+          TIME_ZONE: ${{ vars.TIME_ZONE }}
+        run: |
+          export WAKE_IMAGE_ARCHIVE="$RUNNER_TEMP/wake-bot-image.tar"
+          ansible-playbook -i "$RUNNER_TEMP/wake-inventory.yml" deploy/deploy.yaml

@@ -52,13 +52,8 @@ func replacePlan(ctx context.Context, db *sql.DB, chatID int64, pending []remind
 	return tx.Commit()
 }
 
-func resetToday(ctx context.Context, db *sql.DB, chatID int64, now time.Time) (bool, error) {
-	// Today's plan always contains a wake reminder for tomorrow; yesterday's plan doesn't.
-	tomorrow := nextDay(now)
-	end := time.Date(now.Year(), now.Month(), now.Day()+2, 0, 0, 0, 0, now.Location())
-	result, err := db.ExecContext(ctx, `DELETE FROM reminders WHERE chat_id = ? AND EXISTS (
-		SELECT 1 FROM reminders WHERE chat_id = ? AND kind = ? AND due >= ? AND due < ?
-	)`, chatID, chatID, wakeReminder, tomorrow.Unix(), end.Unix())
+func resetReminders(ctx context.Context, db *sql.DB, chatID int64) (bool, error) {
+	result, err := db.ExecContext(ctx, `DELETE FROM reminders WHERE chat_id = ?`, chatID)
 	if err != nil {
 		return false, err
 	}

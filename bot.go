@@ -15,7 +15,7 @@ import (
 	"github.com/go-telegram/bot/models"
 )
 
-const helpText = "Use /wake to log the current time, /wake HH:MM to log today’s wake time, /test HH:MM to preview a schedule, or /reset to undo today’s wake entry."
+const helpText = "Use /wake to log the current time, /wake HH:MM to log today’s wake time, /test HH:MM to preview a schedule, or /reset to clear all your reminders."
 const reminderButtonPrefix = "reminder:"
 const telegramTimeout = 5 * time.Second
 
@@ -66,16 +66,16 @@ func (w *wakeBot) command(name string) bot.HandlerFunc {
 				return
 			}
 			w.mu.Lock()
-			reset, err := resetToday(ctx, w.db, m.Chat.ID, w.now().In(w.cfg.zone))
+			reset, err := resetReminders(ctx, w.db, m.Chat.ID)
 			w.mu.Unlock()
 			switch {
 			case err != nil:
 				w.report("reset schedule", err)
 				w.reply(ctx, b, m.Chat.ID, "Couldn’t reset your schedule. Please try again.")
 			case !reset:
-				w.reply(ctx, b, m.Chat.ID, "There’s no wake entry for today to reset.")
+				w.reply(ctx, b, m.Chat.ID, "There are no reminders to reset.")
 			default:
-				w.reply(ctx, b, m.Chat.ID, "Today’s wake entry was reset and its reminders canceled. Use /wake to log it again.")
+				w.reply(ctx, b, m.Chat.ID, "All reminders canceled. Use /wake or /wake HH:MM to start a new schedule.")
 			}
 			return
 		}

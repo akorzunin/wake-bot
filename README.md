@@ -28,9 +28,11 @@ Exported environment variables override `.env`. Use literal `KEY=VALUE` lines, w
 | `/test 12:00` | Previews lunch at 14:00, dinner at 20:00, and tomorrow’s wake at 11:30, without scheduling anything. |
 | `/wake` | Logs the current local time. |
 | `/wake 12:00` | Logs today’s actual wake time. Like `/wake`, it replaces all previous reminders, including snoozed ones, with reminders for today’s remaining meals and tomorrow’s wake. |
-| `/reset` | Undoes today’s wake entry and cancels all reminders created by it, including snoozes and tomorrow’s wake. It doesn’t cancel today’s wake reminder if it was scheduled yesterday. |
+| `/reset` | Clears all your reminders, including snoozes and a wake reminder scheduled yesterday. It doesn’t create a new schedule. |
 | **Delay 30 min** | Snoozes only that meal reminder, for 30 minutes from the tap. |
 | **Woke on time** | Uses the scheduled wake time, not the tap time, to schedule that day’s meals and tomorrow’s wake. If you woke at a different time, use `/wake HH:MM`. |
+
+If yesterday’s plan says to wake at 11:17 but you woke at 08:00, send `/wake 08:00`. It cancels the 11:17 reminder and schedules the remaining meals and tomorrow’s wake from your actual wake time. No `/reset` needed first.
 
 Live mode skips meals that are already past or would fall outside the wake date. The bot doesn’t advance the plan if you ignore a wake reminder. Pending reminders survive restarts and expire at local midnight on the day they’re due. Telegram and device settings control whether reminders make a sound.
 
